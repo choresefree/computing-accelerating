@@ -6,34 +6,49 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
+DEVICE = "benchmarks/availability/device.py"
+LAUNCHER = "benchmarks/runners/torchrun.sh"
+MATMUL = ["benchmarks/performance/compute/matmul.py", "common/devices/cuda.py"]
+SINGLE = [
+    DEVICE,
+    LAUNCHER,
+    *MATMUL,
+    "benchmarks/runners/single_gpu.py",
+    "benchmarks/performance/memory/bandwidth.py",
+]
+COMMUNICATION = [
+    DEVICE,
+    LAUNCHER,
+    "benchmarks/availability/topology.py",
+    "benchmarks/performance/communication/__main__.py",
+    "benchmarks/performance/communication/all_reduce.py",
+    "benchmarks/performance/communication/point_to_point.py",
+]
+# Only bundle named source files. Never include local reports, configuration or binaries.
+SOURCES = {
+    "01": SINGLE,
+    "01b": SINGLE,
+    "02": COMMUNICATION,
+    "03": COMMUNICATION,
+    "04": COMMUNICATION,
+    "05": [
+        DEVICE,
+        *MATMUL,
+        "benchmarks/stability/stress/bf16.py",
+        "common/devices/nvidia.py",
+        "diagnostics/gpu/telemetry.py",
+    ],
+    "06": ["benchmarks/availability/smi.py"],
+    "07": [DEVICE, "benchmarks/performance/memory/host.py"],
+    "08": [DEVICE, "benchmarks/performance/compute/train_step.py"],
+    "09": ["benchmarks/performance/communication/vendor.py"],
+    "10": [DEVICE, "benchmarks/availability/memory.py"],
+}
+
 
 def sources(entry):
-    # Include only the Python modules needed by this example, never logs or local config.
-    paths = ["benchmarks/reporting.py", "benchmarks/availability/device.py"]
-    if entry.suffix == ".sh":
-        paths.append("benchmarks/runners/torchrun.sh")
-    if entry.name.startswith(("01", "05")):
-        paths.extend(["benchmarks/performance/compute/matmul.py", "common/devices/cuda.py"])
-        if entry.name.startswith("01"):
-            paths.extend(
-                ["benchmarks/runners/single_gpu.py", "benchmarks/performance/memory/bandwidth.py"]
-            )
-        else:
-            paths.extend(
-                [
-                    "benchmarks/stability/stress/bf16.py",
-                    "common/devices/nvidia.py",
-                    "diagnostics/gpu/telemetry.py",
-                ]
-            )
-    else:
-        paths.append("benchmarks/availability/topology.py")
-        paths.extend(
-            "benchmarks/performance/communication/" + name + ".py"
-            for name in ("__main__", "all_reduce", "point_to_point")
-        )
-
-    files = {ROOT / path for path in paths}
+    files = {ROOT / path for path in SOURCES[entry.name.split("-")[0]]}
+    files.add(ROOT / "benchmarks/reporting.py")
     for path in list(files):
         for parent in path.relative_to(ROOT).parents:
             if parent != Path("."):
@@ -43,10 +58,10 @@ def sources(entry):
 
 
 def main():
-    examples = {p.name.split("-")[0]: p for p in HERE.glob("0*-*") if p.suffix in (".sh", ".py")}
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("example", choices=sorted(examples))
-    entry = examples[parser.parse_args().example]
+    parser.add_argument("example", choices=sorted(SOURCES))
+    example = parser.parse_args().example
+    (entry,) = (p for p in HERE.glob(f"{example}-*") if p.suffix in (".sh", ".py"))
     files = sources(entry)
     command = ["sh" if entry.suffix == ".sh" else "python", str(entry.relative_to(ROOT))]
     print("""#!/bin/sh

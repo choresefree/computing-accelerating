@@ -18,6 +18,20 @@ def select_device(local_rank, required, *, exact=False):
     return torch.device("cuda", local_rank)
 
 
+def first_device():
+    """Both CUDA and PyTorch for SAIL expose the first assigned card as cuda:0."""
+    import torch
+
+    device = select_device(0, 1)
+    return device, {
+        "gpu": device.index,
+        "model": torch.cuda.get_device_name(device),
+        "torch": torch.__version__,
+        "cuda": getattr(torch.version, "cuda", None),
+        "sail": getattr(torch.version, "sail", None),
+    }
+
+
 def check_node():
     if "TARGET_NODE" in os.environ and (
         not os.getenv("ACTUAL_NODE") or os.environ["ACTUAL_NODE"] != os.environ["TARGET_NODE"]
