@@ -2,13 +2,13 @@
 
 **简体中文** · [English](README.en.md)
 
-用于评估 GPU 算力、显存带宽和多卡通信性能的测试与诊断工具。可以在 Linux 主机上直接运行，也可以把测试导出为单个 Shell 脚本，提交到训练平台。
+用于评估 NVIDIA GPU 和真武 PPU 的测试与诊断工具。可以在 Linux 主机上直接运行，也可以把测试导出为单个 Shell 脚本，提交到训练平台。
 
-拿到一台 8 卡机器时，先用 `01b` 比较各卡的算力和显存带宽，再用 `02` 检查卡间通信。如果某张 RTX 5090 的算力偏低，用 `05` 对照同一时段的吞吐量、频率、温度和功耗。
+拿到一台 8 卡 NVIDIA 机器时，先用 `01b` 比较各卡的算力和显存带宽，再用 `02` 检查卡间通信。如果某张 RTX 5090 的算力偏低，用 `05` 对照同一时段的吞吐量、频率、温度和功耗。
 
 ## 快速开始
 
-准备一台至少有一张可见 NVIDIA GPU 的 Linux 主机。`python` 应指向已安装 CUDA 版 PyTorch 的 Python 3 环境。下面的命令使用第一张可见 GPU。
+**NVIDIA GPU** · 准备一台至少有一张可见 GPU 的 Linux 主机。`python` 应指向已安装 CUDA 版 PyTorch 的 Python 3 环境。下面的命令使用第一张可见 GPU。
 
 ```sh
 git clone --branch pre-master https://github.com/choresefree/computing-accelerating.git
@@ -18,9 +18,18 @@ sh examples/gpu-bench/01-tflops-1x1.sh
 
 在标准输出中找到以 `GPU_BENCH` 开头、`test` 为 `single_gpu` 的 JSON 记录。先核对 `model` 和 `gpu`，再看 `fp32_TFLOPS`、`bf16_dense_TFLOPS` 和 `vram_copy_read_write_GB_s`。
 
+**真武 PPU** · 在安装了 `ppu-smi` 和 [PyTorch for SAIL](https://github.com/t-head/pytorch-for-sail) 的 810E 环境中，从仓库根目录开始。先确认设备可见，再运行单卡训练测试。
+
+```sh
+ACCELERATOR=ppu sh examples/gpu-bench/06-device-check.sh
+sh examples/gpu-bench/08-train-step.sh
+```
+
+样例 `06` 到 `10` 面向 GPU 和 PPU。已用模拟工具输出和 CPU 张量验证解析和计算逻辑，尚未在两类加速卡上实测。原有 `01` 到 `05` 按 NVIDIA 环境设计。
+
 ## 选择测试
 
-规格按「节点数 × 每节点 GPU 数」表示。以下命令均从仓库根目录执行，**每台主机只启动一次**。脚本会自行创建所需的进程。
+规格按「节点数 × 每节点加速卡数」表示。以下命令均从仓库根目录执行，**每台主机只启动一次**。脚本会自行创建所需的进程。
 
 | 编号 | 规格 | 测试内容 | 运行命令 |
 | --- | --- | --- | --- |
@@ -30,10 +39,18 @@ sh examples/gpu-bench/01-tflops-1x1.sh
 | `03` | 2 × 1 | 跨机双向传输，分方向计时，另测 2 卡 AllReduce | `sh examples/gpu-bench/03-inter-2x1.sh` |
 | `04` | 2 × 8 | 跨机 16 卡 AllReduce | `sh examples/gpu-bench/04-allreduce-2x8.sh` |
 | `05` | 1 × 8 | RTX 5090 逐卡短测、60 秒 BF16 持续负载与设备采样 | `python examples/gpu-bench/05-bf16-60s.py` |
+| `06` | 1 × N | SMI 可见卡数、型号、驱动和显存 | `sh examples/gpu-bench/06-device-check.sh` |
+| `07` | 1 × 1 | 主机到设备、设备到主机的带宽和回读校验 | `sh examples/gpu-bench/07-host-bandwidth.sh` |
+| `08` | 1 × 1 | 合成训练步的吞吐量、P50/P95 耗时和显存峰值 | `sh examples/gpu-bench/08-train-step.sh` |
+| `09` | 1 × N，N ≥ 2 | NCCL / PCCL 原生集合通信，需[指定工具和卡数](examples/gpu-bench/README.md#原生集合通信) | `sh examples/gpu-bench/09-collectives.sh` |
+| `10` | 1 × 1 | 用 5 种数据模式校验本进程申请的 256 MiB 显存 | `sh examples/gpu-bench/10-memory-check.sh` |
 
 - **通信测试**（`02`、`03`、`04`）需要 NCCL，并通过 `/proc/sys/kernel/random/boot_id` 检查进程的主机分布。`02` 还需要 Gloo。
 - **双机测试**（`03`、`04`）在两台主机上设置相同的 `MASTER_ADDR` 和 `MASTER_PORT`，指向主节点上双方可达的地址和端口。主节点设 `NODE_RANK=0`，另一台设 `NODE_RANK=1`，然后分别运行同一条命令。
 - **持续负载**（`05`）要求 CUDA 和 NVML 都恰好能看到同一组 8 张 RTX 5090，每卡空闲显存超过 2300 MiB。驱动需提供 `libcuda.so.1` 和 `libnvidia-ml.so.1`。60 秒仅指持续负载阶段，另需初始化和短测时间。
+- **设备清点**（`06`）只需 Python 3 和 `nvidia-smi` 或 `ppu-smi`。可设 `DEVICE_COUNT` 核对预期数量。SMI 枚举范围可能大于训练进程可用的卡数。
+- **单卡测试**（`07`、`08`、`10`）使用当前 PyTorch 的第一张可见卡。真武版也使用 `torch.cuda` 接口。`07` 默认使用可分页主机内存，可设 `HOST_MEMORY=pinned` 测试锁页内存。
+- **原生通信**（`09`）需预先编译对应的 [nccl-tests](https://github.com/NVIDIA/nccl-tests) 或 [pccl-tests](https://github.com/t-head/pccl-tests)。例如在已分配两张 PPU 的主机上，设置 `COMM_BACKEND=pccl`、`DEVICE_COUNT=2`、`TESTS_BIN=/opt/pccl-tests/build`，并将它们导出为环境变量。可选 `COLLECTIVE=all_reduce`（默认）、`all_gather` 或 `reduce_scatter`。
 
 ## 在训练平台运行
 
@@ -47,7 +64,7 @@ python examples/gpu-bench/export.py 02 > /tmp/gpu-intra.sh
 
 ## 解读结果
 
-`01` 至 `04` 输出带 `GPU_BENCH` 前缀的 JSON。单卡测试每个进程各输出一条结果，通信测试的测量结果由全局 rank 0 输出。
+除 `05` 外，所有样例都输出带 `GPU_BENCH` 前缀的 JSON。`01`、`01b` 每个进程各输出一条结果，`02` 至 `04` 的通信测量结果由全局 rank 0 输出。
 
 | 指标 | 如何比较 |
 | --- | --- |
@@ -55,6 +72,10 @@ python examples/gpu-bench/export.py 02 > /tmp/gpu-intra.sh
 | `vram_copy_read_write_GB_s` | 同卡复制 256 MiB，合计读取和写入的字节数。 |
 | `one_way_GB_s` | 从 `src_rank` 到 `dst_rank` 的单向带宽。交换源和目标后可检查方向差异。 |
 | `algbw_GB_s`、`busbw_GB_s` | AllReduce 算法带宽和按参与进程数折算的总线带宽。比较时保持消息大小、卡数和拓扑一致。 |
+| `h2d_GB_s`、`d2h_GB_s` | 主机与设备之间两个方向的有效带宽。比较时保持 `host_memory` 一致。 |
+| `samples_per_second`、`step_p95_ms` | 固定输入下两层全连接网络的训练吞吐和长尾耗时，不含数据加载。 |
+| `mode`、`wrong` | 原生通信分别输出原地和非原地结果。数据错误或缺失会导致测试失败。 |
+| `mismatched_words` | 各模式下读回不一致的 32 位字数。全零只说明本次抽检通过。 |
 
 `05` 输出带 `BENCH60` 前缀的 JSON。先看各卡的 `summary`，再按 UUID 将 `mapping` 与 `device` 对齐，用 `perf` 和 `sample` 查看掉速时的设备状态。`done` 表示 8 个进程均已正常结束。对外分享日志前请移除主机名、设备 UUID、PCI 地址和网络信息。
 
