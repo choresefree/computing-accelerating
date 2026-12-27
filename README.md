@@ -79,6 +79,28 @@ python examples/gpu-bench/export.py 02 > /tmp/gpu-intra.sh
 
 `05` 输出带 `BENCH60` 前缀的 JSON。先看各卡的 `summary`，再按 UUID 将 `mapping` 与 `device` 对齐，用 `perf` 和 `sample` 查看掉速时的设备状态。`done` 表示 8 个进程均已正常结束。对外分享日志前请移除主机名、设备 UUID、PCI 地址和网络信息。
 
+## 测试代码来源
+
+点击编号查看启动脚本，点击实现文件查看测试逻辑。内部原稿只列文件名。「仅供参考」的项目未被调用，也未引入其源码。
+
+| 入口 | 本仓库实现 | 代码来源 | 外部工具与参考资料 |
+| --- | --- | --- | --- |
+| [`01`](examples/gpu-bench/01-tflops-1x1.sh) | [矩阵乘](benchmarks/performance/compute/matmul.py)、[显存复制](benchmarks/performance/memory/bandwidth.py) | 改编自训练平台的 `gpu_specifications.py` | 使用 [PyTorch](https://github.com/pytorch/pytorch) 的矩阵乘和张量复制接口 |
+| [`01b`](examples/gpu-bench/01b-tflops-1x8.sh) | [逐卡执行器](benchmarks/runners/single_gpu.py) | 复用 `01` 从 `gpu_specifications.py` 改编的测试，每卡独立运行 | 使用 [torch.distributed.run](https://github.com/pytorch/pytorch/blob/main/torch/distributed/run.py) 启动 8 个进程 |
+| [`02`](examples/gpu-bench/02-intra-1x8.sh) | [点对点传输](benchmarks/performance/communication/point_to_point.py)、[AllReduce](benchmarks/performance/communication/all_reduce.py) | 从机内通信脚本 `02-intra-1x8.sh` 拆分 | 调用 [torch.distributed](https://github.com/pytorch/pytorch/blob/main/torch/distributed/distributed_c10d.py)，用 Gloo 协调、NCCL 传输 |
+| [`03`](examples/gpu-bench/03-inter-2x1.sh) | [点对点传输](benchmarks/performance/communication/point_to_point.py)、[AllReduce](benchmarks/performance/communication/all_reduce.py) | 从跨机通信脚本 `03-inter-2x1.sh` 拆分，与 `02` 共用计时逻辑 | 调用 [torch.distributed](https://github.com/pytorch/pytorch/blob/main/torch/distributed/distributed_c10d.py) 的 NCCL 后端 |
+| [`04`](examples/gpu-bench/04-allreduce-2x8.sh) | [AllReduce](benchmarks/performance/communication/all_reduce.py) | 从双机 16 卡脚本 `04-allreduce-2x8.sh` 拆分 | 调用 [torch.distributed](https://github.com/pytorch/pytorch/blob/main/torch/distributed/distributed_c10d.py) 的 NCCL 后端 |
+| [`05`](examples/gpu-bench/05-bf16-60s.py) | [持续负载](benchmarks/stability/stress/bf16.py)、[设备采样](diagnostics/gpu/telemetry.py) | 从 RTX 5090 复测脚本 `probe.py` 拆分，复用 `01` 的矩阵乘 | 调用 [NVIDIA NVML](https://docs.nvidia.com/deploy/nvml-api/latest/index.html) 采集设备状态 |
+| [`06`](examples/gpu-bench/06-device-check.sh) | [设备清点](benchmarks/availability/smi.py) | 本仓库实现 CSV 解析和设备数量校验 | 调用 [nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/index.html) 或 [ppu-smi](https://help.aliyun.com/zh/document_detail/2996754.html) |
+| [`07`](examples/gpu-bench/07-host-bandwidth.sh) | [主机与设备传输](benchmarks/performance/memory/host.py) | 用 PyTorch 独立实现双向拷贝计时与回读校验 | 仅供参考 · [NVIDIA/nvbandwidth](https://github.com/NVIDIA/nvbandwidth) |
+| [`08`](examples/gpu-bench/08-train-step.sh) | [合成训练步](benchmarks/performance/compute/train_step.py) | 用 PyTorch 独立实现两层全连接网络的训练循环 | 仅供参考 · [TorchBench](https://github.com/pytorch/benchmark) |
+| [`09`](examples/gpu-bench/09-collectives.sh) | [集合通信适配](benchmarks/performance/communication/vendor.py) | 本仓库负责启动程序和校验报告，通信测试由上游工具执行 | 调用 [NVIDIA/nccl-tests](https://github.com/NVIDIA/nccl-tests) 或 [t-head/pccl-tests](https://github.com/t-head/pccl-tests) 编译出的 `*_perf` 程序 |
+| [`10`](examples/gpu-bench/10-memory-check.sh) | [显存读写校验](benchmarks/availability/memory.py) | 用 PyTorch 独立实现 5 种数据模式的写入与比对 | 仅供参考 · [cuda_memtest](https://github.com/ComputationalRadiationPhysics/cuda_memtest) |
+
+`02` 至 `04` 共用[通信执行器](benchmarks/performance/communication/__main__.py)，AllReduce 总线带宽换算参考 [NVIDIA 的带宽公式](https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md#allreduce)。这三个样例无需安装 `nccl-tests`。
+
+首次入库记录见 [`01` 至 `05`（含 `01b`）](https://github.com/choresefree/computing-accelerating/commit/b90991ccc8e25ecf7ec598631474ca5f63e40b82) 和 [`06` 至 `10`](https://github.com/choresefree/computing-accelerating/commit/3cd91948554c0baa3ea3e28924ec6035a3b6c759)。
+
 ## 目录导航
 
 | 目录 | 内容 |

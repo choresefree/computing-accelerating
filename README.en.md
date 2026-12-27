@@ -79,6 +79,28 @@ All tests except `05` emit JSON prefixed with `GPU_BENCH`. Each worker reports i
 
 Test `05` emits JSON prefixed with `BENCH60`. Start with each GPU's `summary`. Match `mapping` to `device` by UUID, then compare `perf` and `sample` at the time of a slowdown. A `done` record means all eight workers finished successfully. Remove hostnames, device UUIDs, PCI addresses, and network details before sharing logs.
 
+## Benchmark code sources
+
+Select an ID to open the launch script or an implementation link to inspect the benchmark. Internal scripts are identified by filename only. Projects marked “Reference only” contribute no source code and are never invoked.
+
+| ID | Implementation | Code origin | External tools and references |
+| --- | --- | --- | --- |
+| [`01`](examples/gpu-bench/01-tflops-1x1.sh) | [Matrix multiplication](benchmarks/performance/compute/matmul.py), [memory copy](benchmarks/performance/memory/bandwidth.py) | Adapted from the training platform's `gpu_specifications.py` | Uses [PyTorch](https://github.com/pytorch/pytorch) matrix multiplication and tensor copy operations |
+| [`01b`](examples/gpu-bench/01b-tflops-1x8.sh) | [Per-device runner](benchmarks/runners/single_gpu.py) | Runs the tests adapted from `gpu_specifications.py` in `01` independently on each card | Uses [torch.distributed.run](https://github.com/pytorch/pytorch/blob/main/torch/distributed/run.py) to launch eight processes |
+| [`02`](examples/gpu-bench/02-intra-1x8.sh) | [Point-to-point](benchmarks/performance/communication/point_to_point.py), [AllReduce](benchmarks/performance/communication/all_reduce.py) | Extracted from the single-host script `02-intra-1x8.sh` | Uses [torch.distributed](https://github.com/pytorch/pytorch/blob/main/torch/distributed/distributed_c10d.py) with Gloo for coordination and NCCL for transfers |
+| [`03`](examples/gpu-bench/03-inter-2x1.sh) | [Point-to-point](benchmarks/performance/communication/point_to_point.py), [AllReduce](benchmarks/performance/communication/all_reduce.py) | Extracted from the cross-host script `03-inter-2x1.sh`. Shares timing logic with `02` | Uses the NCCL backend of [torch.distributed](https://github.com/pytorch/pytorch/blob/main/torch/distributed/distributed_c10d.py) |
+| [`04`](examples/gpu-bench/04-allreduce-2x8.sh) | [AllReduce](benchmarks/performance/communication/all_reduce.py) | Extracted from the two-host, 16-GPU script `04-allreduce-2x8.sh` | Uses the NCCL backend of [torch.distributed](https://github.com/pytorch/pytorch/blob/main/torch/distributed/distributed_c10d.py) |
+| [`05`](examples/gpu-bench/05-bf16-60s.py) | [Sustained load](benchmarks/stability/stress/bf16.py), [telemetry](diagnostics/gpu/telemetry.py) | Extracted from the RTX 5090 retest script `probe.py`. Reuses matrix multiplication from `01` | Calls [NVIDIA NVML](https://docs.nvidia.com/deploy/nvml-api/latest/index.html) to sample device state |
+| [`06`](examples/gpu-bench/06-device-check.sh) | [Device inventory](benchmarks/availability/smi.py) | This repository implements CSV parsing and device count checks | Runs [nvidia-smi](https://docs.nvidia.com/deploy/nvidia-smi/index.html) or [ppu-smi](https://help.aliyun.com/zh/document_detail/2996754.html) |
+| [`07`](examples/gpu-bench/07-host-bandwidth.sh) | [Host transfers](benchmarks/performance/memory/host.py) | Independent PyTorch implementation of transfer timing and round-trip checks | Reference only · [NVIDIA/nvbandwidth](https://github.com/NVIDIA/nvbandwidth) |
+| [`08`](examples/gpu-bench/08-train-step.sh) | [Synthetic training step](benchmarks/performance/compute/train_step.py) | Independent PyTorch training loop for a two-layer network | Reference only · [TorchBench](https://github.com/pytorch/benchmark) |
+| [`09`](examples/gpu-bench/09-collectives.sh) | [Collective adapter](benchmarks/performance/communication/vendor.py) | This repository launches the programs and validates their reports. The upstream tools run the benchmarks | Runs `*_perf` binaries built from [NVIDIA/nccl-tests](https://github.com/NVIDIA/nccl-tests) or [t-head/pccl-tests](https://github.com/t-head/pccl-tests) |
+| [`10`](examples/gpu-bench/10-memory-check.sh) | [Memory readback](benchmarks/availability/memory.py) | Independent PyTorch implementation of five write and verification patterns | Reference only · [cuda_memtest](https://github.com/ComputationalRadiationPhysics/cuda_memtest) |
+
+Tests `02` through `04` share a [communication runner](benchmarks/performance/communication/__main__.py) and follow [NVIDIA's AllReduce bus bandwidth formula](https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md#allreduce). They run without installing `nccl-tests`.
+
+See the original commits for [`01` through `05`, including `01b`](https://github.com/choresefree/computing-accelerating/commit/b90991ccc8e25ecf7ec598631474ca5f63e40b82) and [`06` through `10`](https://github.com/choresefree/computing-accelerating/commit/3cd91948554c0baa3ea3e28924ec6035a3b6c759).
+
 ## Repository guide
 
 | Path | Contents |
