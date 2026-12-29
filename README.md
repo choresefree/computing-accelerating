@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)
 
-用于评估 NVIDIA GPU 和真武 PPU 的测试与诊断工具。可以在 Linux 主机上直接运行，也可以把测试导出为单个 Shell 脚本，提交到训练平台。
+用于评估 NVIDIA GPU 和真武 PPU 的测试与诊断工具。可以在 Linux 主机上直接运行，也可以把测试导出为单个 Shell 脚本，提交到训练平台。独立的 [PyTorch 训练计量](#pytorch-训练计量)模块可以在训练过程中估算模型参数量和多模态 token 数。
 
 拿到一台 8 卡 NVIDIA 机器时，先用 `01b` 比较各卡的算力和显存带宽，再用 `02` 检查卡间通信。如果某张 RTX 5090 的算力偏低，用 `05` 对照同一时段的吞吐量、频率、温度和功耗。
 
@@ -79,6 +79,42 @@ python examples/gpu-bench/export.py 02 > /tmp/gpu-intra.sh
 
 `05` 输出带 `BENCH60` 前缀的 JSON。先看各卡的 `summary`，再按 UUID 将 `mapping` 与 `device` 对齐，用 `perf` 和 `sample` 查看掉速时的设备状态。`done` 表示 8 个进程均已正常结束。对外分享日志前请移除主机名、设备 UUID、PCI 地址和网络信息。
 
+## PyTorch 训练计量
+
+[计量模块](metering/) 改编自 `computing-metering` 的 `graph/sitecustomize.py`（`3d2a904`）。默认关闭。用 [run.sh](examples/training-metering/run.sh) 包裹原启动命令即可启用，无需修改训练脚本。以下命令从仓库根目录运行，需要安装 PyTorch。
+
+```sh
+# 单进程 CPU 示例，预期 9 个参数、245 个 token
+sh examples/training-metering/run.sh
+
+# 双进程 CPU 示例，预期合计 9 个参数、490 个 token
+sh examples/training-metering/run.sh python -m torch.distributed.run \
+  --nnodes=1 --master-addr=127.0.0.1 --nproc-per-node=2 examples/training-metering/toy.py packed
+
+# 将 python train.py 换成实际训练命令
+sh examples/training-metering/run.sh python train.py
+```
+
+**训练平台只需分发一个 ZIP。** 在仓库根目录导出到新文件，将它放到每个训练进程可读的路径，再设置启动环境。下面假设各节点上的路径都是 `/tmp/accelerating-metering.zip`。
+
+```sh
+python examples/training-metering/export.py /tmp/accelerating-metering.zip
+
+TRAIN_OBS_ENABLED=1 TRAIN_OBS_BACKEND=metering \
+  PYTHONPATH="/tmp/accelerating-metering.zip${PYTHONPATH:+:$PYTHONPATH}" python train.py
+```
+
+启动器依赖 Python 自动导入 `sitecustomize`。如果环境已有同名模块，请保留原入口，把仓库根目录加到 `PYTHONPATH`，在原入口中执行 `import metering` 并调用 `metering.install()`。使用 `python -S` 会跳过自动加载。
+
+**如何读日志**
+
+- 进程 0 将 JSON 写到标准输出，默认前缀为 `[ACCELERATING-METERING]:`。已有采集器可用 `TRAIN_OBS_LOG_PREFIX` 指定期望的前缀。首次完成反向传播后尝试输出，此后由反向传播约每 60 秒触发一次，正常退出时输出 `final=true`。
+- `total_params` 和 `trainable_params` 取自首次识别到的可训练模型。共享参数和数据并行副本只算一份，后续冻结或解冻不会更新这两个值。
+- 只有参与已完成反向传播的前向计算才计入 `total`。`breakdown` 按 `text`、`vision`、`action` 和 `other` 拆分。每条记录是本次运行的累计值，**不要把各次快照相加**。
+- 只把 `metering_status=estimated` 且 `final=true` 的记录用作本次运行的最终估算。`unsupported`、`incomplete` 或缺少最终记录表示结果不可用，不能按零处理。估算值不用于计费。
+
+**适用范围**　探针在首次前向计算时临时跟踪 PyTorch 操作，适用于单线程 eager 模式下可识别的多模态输入。纯文本、编译执行和多模型训练不在支持范围。已用 PyTorch 2.8 在 CPU 上验证单进程及全进程组 DDP（Gloo）。一维 FSDP2、GPU 和 PPU 训练尚未实测。
+
 ## 测试代码来源
 
 点击编号查看启动脚本，点击实现文件查看测试逻辑。内部原稿只列文件名。「仅供参考」的项目未被调用，也未引入其源码。
@@ -106,6 +142,8 @@ python examples/gpu-bench/export.py 02 > /tmp/gpu-intra.sh
 | 目录 | 内容 |
 | --- | --- |
 | [examples/gpu-bench](examples/gpu-bench/README.md) | 运行样例、单文件导出和训练平台参数 |
+| [examples/training-metering](examples/training-metering/) | 训练启动器、CPU 示例和 ZIP 导出 |
+| [metering](metering/) | PyTorch 探针、输入布局识别、token 统计和多进程汇总 |
 | [benchmarks](benchmarks/README.md) | 性能、可用性和稳定性测试，计时方法与指标公式 |
 | [diagnostics/gpu](diagnostics/gpu/telemetry.py) | NVML 采样字段和设备状态读取 |
 | [common/devices](common/devices/) | CUDA 计时、精度设置和 NVIDIA 设备接口 |

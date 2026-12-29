@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**
 
-Benchmark and diagnose NVIDIA GPUs and Zhenwu PPUs. Run the benchmarks from a Linux checkout or export a single shell script for a training platform.
+Benchmark and diagnose NVIDIA GPUs and Zhenwu PPUs. Run the benchmarks from a Linux checkout or export a single shell script for a training platform. The independent [PyTorch training metering](#pytorch-training-metering) module estimates parameter and multimodal token counts during training.
 
 On a new host with eight NVIDIA GPUs, start with `01b` to compare compute and memory bandwidth across cards. Run `02` to check the links between them. If one RTX 5090 is slower than its peers, use `05` to compare throughput with clock speed, temperature, and power over the same interval.
 
@@ -79,6 +79,42 @@ All tests except `05` emit JSON prefixed with `GPU_BENCH`. Each worker reports i
 
 Test `05` emits JSON prefixed with `BENCH60`. Start with each GPU's `summary`. Match `mapping` to `device` by UUID, then compare `perf` and `sample` at the time of a slowdown. A `done` record means all eight workers finished successfully. Remove hostnames, device UUIDs, PCI addresses, and network details before sharing logs.
 
+## PyTorch training metering
+
+The [metering module](metering/) is adapted from `graph/sitecustomize.py` in `computing-metering` at `3d2a904`. It is off by default. Wrap the original command with [run.sh](examples/training-metering/run.sh) to enable it without editing the training script. Run these examples from the repository root with PyTorch installed.
+
+```sh
+# Single CPU process. Expect 9 parameters and 245 tokens.
+sh examples/training-metering/run.sh
+
+# Two CPU processes. Expect 9 parameters and 490 tokens across both ranks.
+sh examples/training-metering/run.sh python -m torch.distributed.run \
+  --nnodes=1 --master-addr=127.0.0.1 --nproc-per-node=2 examples/training-metering/toy.py packed
+
+# Replace python train.py with your training command.
+sh examples/training-metering/run.sh python train.py
+```
+
+**To distribute a single ZIP**, export to a new file from the repository root. Copy it to a path accessible to every training process and set the environment on launch. This example assumes the file is at `/tmp/accelerating-metering.zip` on each host.
+
+```sh
+python examples/training-metering/export.py /tmp/accelerating-metering.zip
+
+TRAIN_OBS_ENABLED=1 TRAIN_OBS_BACKEND=metering \
+  PYTHONPATH="/tmp/accelerating-metering.zip${PYTHONPATH:+:$PYTHONPATH}" python train.py
+```
+
+The launcher relies on Python importing `sitecustomize` at startup. If the environment already has one, keep that entry point, add the repository root to `PYTHONPATH`, then run `import metering` and call `metering.install()` in the existing hook. Running `python -S` skips automatic loading.
+
+**Reading the logs**
+
+- Rank 0 writes JSON to stdout with the default prefix `[ACCELERATING-METERING]:`. Set `TRAIN_OBS_LOG_PREFIX` to match an existing collector. The first completed backward pass triggers a report attempt. Later backward passes trigger reports about every 60 seconds. Normal exit emits `final=true`.
+- `total_params` and `trainable_params` describe the first trainable model detected. Shared parameters and data-parallel replicas count once. Freezing or unfreezing parameters later does not update these fields.
+- Each forward pass contributes to `total` only after its backward pass completes. The `breakdown` fields are `text`, `vision`, `action` and `other`. Each record is cumulative for the current run. **Never add snapshots together.**
+- Use only a record with both `metering_status=estimated` and `final=true` as the final estimate. Treat `unsupported`, `incomplete` or a missing final record as unknown. Do not use these estimates for billing.
+
+**Scope** · The probe temporarily traces PyTorch operations during the first forward pass. It recognizes specific multimodal layouts in single-threaded eager execution. Text-only, compiled and multi-model training are outside its scope. Verified on PyTorch 2.8 with a single CPU process and full-world DDP over Gloo. One-dimensional FSDP2, GPU and PPU training remain unverified.
+
 ## Benchmark code sources
 
 Select an ID to open the launch script or an implementation link to inspect the benchmark. Internal scripts are identified by filename only. Projects marked “Reference only” contribute no source code and are never invoked.
@@ -106,6 +142,8 @@ See the original commits for [`01` through `05`, including `01b`](https://github
 | Path | Contents |
 | --- | --- |
 | [examples/gpu-bench](examples/gpu-bench/README.md) | Launch scripts, single-file export, and training platform settings (Chinese guide) |
+| [examples/training-metering](examples/training-metering/) | Training launcher, CPU example and ZIP export |
+| [metering](metering/) | PyTorch probe, input layout detection, token counting and distributed aggregation |
 | [benchmarks](benchmarks/README.md) | Performance, availability, and stability tests, timing methods, and formulas (Chinese guide) |
 | [diagnostics/gpu](diagnostics/gpu/telemetry.py) | NVML telemetry fields and device readings |
 | [common/devices](common/devices/) | CUDA timing, precision settings, and NVIDIA device interfaces |
